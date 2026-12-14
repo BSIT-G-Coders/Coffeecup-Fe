@@ -19,8 +19,19 @@ import { Colors, Fonts, Radius, Shadow, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import { ApiError, feedApi } from '@/lib/api';
-import { formatPrice } from '@/lib/core';
+import { formatCents, formatPrice } from '@/lib/core';
+import {
+  getShopStartingPriceCents,
+  sortCoffeeShops,
+  type ShopSortOption,
+} from '@/lib/discovery';
 import type { CoffeeShop } from '@/lib/types';
+
+const SHOP_SORT_OPTIONS: readonly { key: ShopSortOption; label: string }[] = [
+  { key: 'featured', label: 'Featured' },
+  { key: 'most_items', label: 'Most Items' },
+  { key: 'name_asc', label: 'A–Z' },
+];
 
 export default function FeedScreen() {
   const { user } = useAuth();
@@ -31,6 +42,7 @@ export default function FeedScreen() {
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCity, setSelectedCity] = useState<string>('');
+  const [sortBy, setSortBy] = useState<ShopSortOption>('featured');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,13 +105,22 @@ export default function FeedScreen() {
     );
   }, [knownCities, shops]);
 
+  const displayedShops = useMemo(
+    () => sortCoffeeShops(shops, sortBy),
+    [shops, sortBy]
+  );
+
   const clearFilters = () => {
     setSearchInput('');
     setDebouncedSearch('');
     setSelectedCity('');
+    setSortBy('featured');
   };
 
   const hasActiveFilter = Boolean(debouncedSearch || selectedCity);
+  const hasAnyResettableFilter = Boolean(
+    debouncedSearch || selectedCity || sortBy !== 'featured'
+  );
 
   const renderHeader = () => (
     <View style={styles.headerBlock}>
@@ -202,12 +223,51 @@ export default function FeedScreen() {
         </View>
         <Ionicons name="chevron-forward" size={18} color={Colors.primary} />
       </Pressable>
+
+      <View style={styles.resultsBar}>
+        <View style={styles.resultsMetaRow}>
+          <Text style={styles.resultsCountText}>
+            {loading || error
+              ? 'Discover local roasters'
+              : `${displayedShops.length} ${displayedShops.length === 1 ? 'coffee shop' : 'coffee shops'}${selectedCity ? ` in ${selectedCity}` : ''}`}
+          </Text>
+          {hasAnyResettableFilter ? (
+            <Pressable onPress={clearFilters} hitSlop={8}>
+              <Text style={styles.resetFilterText}>Reset</Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.sortRow}>
+          {SHOP_SORT_OPTIONS.map((option) => {
+            const active = sortBy === option.key;
+            return (
+              <Pressable
+                key={option.key}
+                onPress={() => setSortBy(option.key)}
+                style={[styles.sortPill, active && styles.sortPillActive]}>
+                <Text
+                  style={[
+                    styles.sortPillText,
+                    active && styles.sortPillTextActive,
+                  ]}>
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
     </View>
   );
 
   const renderShopCard = ({ item }: { item: CoffeeShop }) => {
     const products = item.products ?? [];
     const productCount = item.products_count ?? products.length;
+    const startingPriceCents = getShopStartingPriceCents(products);
 
     return (
       <Pressable
@@ -245,9 +305,18 @@ export default function FeedScreen() {
             </View>
           </View>
 
-          <Text style={styles.shopAddress} numberOfLines={1}>
-            {item.address}
-          </Text>
+          <View style={styles.shopMetaRow}>
+            <Text style={styles.shopAddress} numberOfLines={1}>
+              {item.address}
+            </Text>
+            {startingPriceCents !== null ? (
+              <View style={styles.startingPricePill}>
+                <Text style={styles.startingPriceText}>
+                  From {formatCents(startingPriceCents)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
           <Text style={styles.shopDesc} numberOfLines={2}>
             {item.description}
           </Text>
@@ -263,7 +332,10 @@ export default function FeedScreen() {
                   onPress={() =>
                     router.push({
                       pathname: '/shop/[id]',
-                      params: { id: String(item.id) },
+                      params: {
+                        id: String(item.id),
+                        highlight: String(product.id),
+                      },
                     })
                   }
                   style={styles.miniProduct}>
@@ -296,7 +368,7 @@ export default function FeedScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <FlatList
-        data={loading || error ? [] : shops}
+        data={loading || error ? [] : displayedShops}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderShopCard}
         ListHeaderComponent={renderHeader}
@@ -474,6 +546,49 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.inkMuted,
   },
+  resultsBar: {
+    gap: Spacing.sm,
+    paddingTop: Spacing.xs,
+  },
+  resultsMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  resultsCountText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.inkMuted,
+  },
+  resetFilterText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  sortRow: {
+    gap: Spacing.sm,
+  },
+  sortPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  sortPillActive: {
+    backgroundColor: Colors.primaryDark,
+    borderColor: Colors.primaryDark,
+  },
+  sortPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.inkMuted,
+  },
+  sortPillTextActive: {
+    color: Colors.white,
+  },
   shopCard: {
     backgroundColor: Colors.surface,
     borderRadius: Radius.lg,
@@ -558,9 +673,27 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.primary,
   },
+  shopMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
   shopAddress: {
+    flex: 1,
     fontSize: 12,
     color: Colors.inkSubtle,
+  },
+  startingPricePill: {
+    backgroundColor: Colors.surfaceSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radius.pill,
+  },
+  startingPriceText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.inkMuted,
   },
   shopDesc: {
     fontSize: 13,

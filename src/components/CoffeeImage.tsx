@@ -22,8 +22,9 @@ export function CoffeeImage({
   style,
   imageStyle,
 }: CoffeeImageProps) {
-  const [failed, setFailed] = useState(false);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
   const resolved = resolveImageUrl(uri, API_BASE_URL);
+  const failed = resolved !== null && failedUri === resolved;
 
   if (!resolved || failed) {
     return (
@@ -45,7 +46,7 @@ export function CoffeeImage({
         style={[StyleSheet.absoluteFill, imageStyle]}
         contentFit="cover"
         transition={180}
-        onError={() => setFailed(true)}
+        onError={() => setFailedUri(resolved)}
       />
     </View>
   );

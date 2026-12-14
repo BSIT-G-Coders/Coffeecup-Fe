@@ -3,8 +3,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  Linking,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -19,11 +21,27 @@ import { useCart } from '@/context/CartContext';
 import { ApiError, feedApi } from '@/lib/api';
 import { confirmAction } from '@/lib/confirm';
 import { formatCents, formatPrice, getShopInitials } from '@/lib/core';
+import {
+  buildContactUrl,
+  filterAndSortProducts,
+  type MenuSortOption,
+} from '@/lib/discovery';
 import type { CoffeeShop, Product } from '@/lib/types';
 
+const MENU_SORT_OPTIONS: readonly { key: MenuSortOption; label: string }[] = [
+  { key: 'featured', label: 'Featured' },
+  { key: 'price_asc', label: 'Price: Low–High' },
+  { key: 'price_desc', label: 'Price: High–Low' },
+  { key: 'name_asc', label: 'A–Z' },
+];
+
 export default function ShopScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, highlight } = useLocalSearchParams<{
+    id: string;
+    highlight?: string;
+  }>();
   const shopId = Number(id);
+  const highlightedProductId = highlight ? Number(highlight) : null;
 
   const {
     cart,
@@ -37,6 +55,7 @@ export default function ShopScreen() {
 
   const [shop, setShop] = useState<CoffeeShop | null>(null);
   const [menuQuery, setMenuQuery] = useState('');
+  const [menuSort, setMenuSort] = useState<MenuSortOption>('featured');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,17 +97,21 @@ export default function ShopScreen() {
   }, [loadShop]);
 
   const products = useMemo(() => shop?.products ?? [], [shop]);
-  const filteredProducts = useMemo(() => {
-    const q = menuQuery.trim().toLowerCase();
-    if (!q) {
-      return products;
+  const filteredProducts = useMemo(
+    () => filterAndSortProducts(products, menuQuery, menuSort),
+    [menuQuery, menuSort, products]
+  );
+
+  const openContactLink = (
+    kind: 'phone' | 'email' | 'website',
+    rawValue: string | null | undefined
+  ) => {
+    const url = buildContactUrl(kind, rawValue);
+    if (!url) {
+      return;
     }
-    return products.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        (p.description ?? '').toLowerCase().includes(q)
-    );
-  }, [menuQuery, products]);
+    Linking.openURL(url).catch(() => {});
+  };
 
   const handleAddProduct = async (product: Product) => {
     if (!shop) {
@@ -188,19 +211,42 @@ export default function ShopScreen() {
 
         <Text style={styles.description}>{shop.description}</Text>
 
-        {shop.phone || shop.email ? (
+        {shop.phone || shop.email || shop.website ? (
           <View style={styles.contactRow}>
             {shop.phone ? (
-              <View style={styles.contactChip}>
-                <Ionicons name="call-outline" size={13} color={Colors.inkMuted} />
+              <Pressable
+                onPress={() => openContactLink('phone', shop.phone)}
+                style={({ pressed }) => [
+                  styles.contactChip,
+                  pressed && styles.pressed,
+                ]}>
+                <Ionicons name="call-outline" size={13} color={Colors.primary} />
                 <Text style={styles.contactText}>{shop.phone}</Text>
-              </View>
+              </Pressable>
             ) : null}
             {shop.email ? (
-              <View style={styles.contactChip}>
-                <Ionicons name="mail-outline" size={13} color={Colors.inkMuted} />
+              <Pressable
+                onPress={() => openContactLink('email', shop.email)}
+                style={({ pressed }) => [
+                  styles.contactChip,
+                  pressed && styles.pressed,
+                ]}>
+                <Ionicons name="mail-outline" size={13} color={Colors.primary} />
                 <Text style={styles.contactText}>{shop.email}</Text>
-              </View>
+              </Pressable>
+            ) : null}
+            {shop.website ? (
+              <Pressable
+                onPress={() => openContactLink('website', shop.website)}
+                style={({ pressed }) => [
+                  styles.contactChip,
+                  pressed && styles.pressed,
+                ]}>
+                <Ionicons name="globe-outline" size={13} color={Colors.primary} />
+                <Text style={styles.contactText} numberOfLines={1}>
+                  {shop.website}
+                </Text>
+              </Pressable>
             ) : null}
           </View>
         ) : null}
@@ -224,7 +270,7 @@ export default function ShopScreen() {
           </View>
         </View>
 
-        {products.length > 4 ? (
+        {products.length > 2 ? (
           <View style={styles.menuSearch}>
             <Ionicons name="search-outline" size={16} color={Colors.inkSubtle} />
             <TextInput
@@ -241,15 +287,48 @@ export default function ShopScreen() {
             ) : null}
           </View>
         ) : null}
+
+        {products.length > 1 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.menuSortRow}>
+            {MENU_SORT_OPTIONS.map((option) => {
+              const active = menuSort === option.key;
+              return (
+                <Pressable
+                  key={option.key}
+                  onPress={() => setMenuSort(option.key)}
+                  style={[
+                    styles.menuSortChip,
+                    active && styles.menuSortChipActive,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.menuSortText,
+                      active && styles.menuSortTextActive,
+                    ]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
       </View>
     </View>
   );
 
   const renderProduct = ({ item }: { item: Product }) => {
     const qty = cart.shopId === shop.id ? getItemQuantity(item.id) : 0;
+    const isHighlighted = highlightedProductId === item.id;
 
     return (
-      <View style={styles.productRow}>
+      <View
+        style={[
+          styles.productRow,
+          isHighlighted && styles.productRowHighlighted,
+        ]}>
         <CoffeeImage
           uri={item.image_url}
           icon="water-outline"
@@ -257,6 +336,12 @@ export default function ShopScreen() {
         />
 
         <View style={styles.productBody}>
+          {isHighlighted ? (
+            <View style={styles.selectedBadge}>
+              <Ionicons name="sparkles" size={11} color={Colors.primary} />
+              <Text style={styles.selectedBadgeText}>Selected</Text>
+            </View>
+          ) : null}
           <Text style={styles.productName}>{item.name}</Text>
           {item.description ? (
             <Text style={styles.productDesc} numberOfLines={2}>
@@ -554,6 +639,30 @@ const styles = StyleSheet.create({
     color: Colors.ink,
     paddingVertical: 0,
   },
+  menuSortRow: {
+    gap: Spacing.sm,
+    paddingBottom: 2,
+  },
+  menuSortChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  menuSortChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  menuSortText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.inkMuted,
+  },
+  menuSortTextActive: {
+    color: Colors.white,
+  },
   productRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -566,6 +675,27 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
     ...Shadow.card,
+  },
+  productRowHighlighted: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surfaceTint,
+  },
+  selectedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radius.pill,
+  },
+  selectedBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: Colors.primary,
   },
   productImage: {
     width: 78,
