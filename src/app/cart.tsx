@@ -20,7 +20,19 @@ import { Colors, Radius, Shadow, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import { ApiError, orderApi } from '@/lib/api';
+import {
+  BARISTA_NOTE_PRESETS,
+  composeOrderNotes,
+  estimatePrepMinutes,
+  getLineItemSubtotalCents,
+  hasNotePreset,
+  MAX_ORDER_NOTES_LENGTH,
+  PICKUP_WINDOW_OPTIONS,
+  toggleNotePreset,
+} from '@/lib/checkout';
+import { confirmAction } from '@/lib/confirm';
 import { formatCents } from '@/lib/core';
+import type { CartItem } from '@/lib/types';
 
 export default function CartScreen() {
   const { token, user } = useAuth();
@@ -28,14 +40,61 @@ export default function CartScreen() {
     cart,
     itemCount,
     subtotalCents,
+    notes,
+    pickupWindow,
+    setNotes,
+    setPickupWindow,
     setQuantity,
     removeItem,
+    restoreItem,
     clearCart,
   } = useCart();
 
-  const [notes, setNotes] = useState('');
+  const [lastRemoved, setLastRemoved] = useState<{
+    shopId: number;
+    shopName: string;
+    item: CartItem;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const prepEstimate = estimatePrepMinutes(itemCount);
+  const selectedPickupLabel =
+    PICKUP_WINDOW_OPTIONS.find((opt) => opt.key === pickupWindow)?.label ??
+    'ASAP';
+
+  const handleRemoveItem = (item: CartItem) => {
+    if (cart.shopId !== null) {
+      setLastRemoved({
+        shopId: cart.shopId,
+        shopName: cart.shopName,
+        item,
+      });
+    }
+    removeItem(item.productId);
+  };
+
+  const handleUndoRemove = () => {
+    if (!lastRemoved) {
+      return;
+    }
+    restoreItem(lastRemoved.shopId, lastRemoved.shopName, lastRemoved.item);
+    setLastRemoved(null);
+  };
+
+  const handleClearCart = async () => {
+    const confirmed = await confirmAction(
+      'Clear your cart?',
+      `Remove all ${itemCount} ${itemCount === 1 ? 'item' : 'items'} from ${cart.shopName}?`,
+      'Clear Cart',
+      true
+    );
+    if (!confirmed) {
+      return;
+    }
+    setLastRemoved(null);
+    clearCart();
+  };
 
   const handleCheckout = async () => {
     if (!token || !user) {
@@ -53,15 +112,15 @@ export default function CartScreen() {
     try {
       const order = await orderApi.place(token, {
         coffee_shop_id: cart.shopId,
-        notes: notes.trim() || undefined,
+        notes: composeOrderNotes(pickupWindow, notes),
         items: cart.items.map((item) => ({
           product_id: item.productId,
           quantity: item.quantity,
         })),
       });
 
+      setLastRemoved(null);
       clearCart();
-      setNotes('');
       router.replace({
         pathname: '/orders/[id]',
         params: { id: String(order.id) },
@@ -77,6 +136,25 @@ export default function CartScreen() {
     }
   };
 
+  const undoBanner = lastRemoved ? (
+    <View style={styles.undoBanner}>
+      <View style={styles.undoLeft}>
+        <Ionicons name="refresh-circle-outline" size={18} color={Colors.primary} />
+        <Text style={styles.undoText} numberOfLines={1}>
+          Removed {lastRemoved.item.name}
+        </Text>
+      </View>
+      <View style={styles.undoActions}>
+        <Pressable onPress={handleUndoRemove} style={styles.undoBtn}>
+          <Text style={styles.undoBtnText}>Undo</Text>
+        </Pressable>
+        <Pressable onPress={() => setLastRemoved(null)} hitSlop={8}>
+          <Ionicons name="close" size={16} color={Colors.inkSubtle} />
+        </Pressable>
+      </View>
+    </View>
+  ) : null;
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.header}>
@@ -85,7 +163,7 @@ export default function CartScreen() {
         </Pressable>
         <Text style={styles.headerTitle}>Your Cart</Text>
         {cart.items.length > 0 ? (
-          <Pressable onPress={clearCart}>
+          <Pressable onPress={handleClearCart}>
             <Text style={styles.clearText}>Clear</Text>
           </Pressable>
         ) : (
@@ -95,6 +173,9 @@ export default function CartScreen() {
 
       {cart.items.length === 0 ? (
         <View style={styles.emptyWrap}>
+          {lastRemoved ? (
+            <View style={styles.emptyUndoWrap}>{undoBanner}</View>
+          ) : null}
           <StateView
             icon="bag-handle-outline"
             title="Your cup is empty"
@@ -110,6 +191,8 @@ export default function CartScreen() {
           <ScrollView
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}>
+            {undoBanner}
+
             <View style={styles.shopBanner}>
               <View style={styles.shopBannerLeft}>
                 <Ionicons
@@ -150,13 +233,16 @@ export default function CartScreen() {
                   />
                   <View style={styles.itemInfo}>
                     <Text style={styles.itemName}>{item.name}</Text>
+                    <Text style={styles.itemUnitPrice}>
+                      {formatCents(item.priceCents)} each
+                    </Text>
                     <Text style={styles.itemPrice}>
-                      {formatCents(item.priceCents * item.quantity)}
+                      {formatCents(getLineItemSubtotalCents(item))}
                     </Text>
                   </View>
                   <View style={styles.itemControls}>
                     <Pressable
-                      onPress={() => removeItem(item.productId)}
+                      onPress={() => handleRemoveItem(item)}
                       hitSlop={6}>
                       <Ionicons
                         name="trash-outline"
@@ -167,7 +253,9 @@ export default function CartScreen() {
                     <View style={styles.stepper}>
                       <Pressable
                         onPress={() =>
-                          setQuantity(item.productId, item.quantity - 1)
+                          item.quantity <= 1
+                            ? handleRemoveItem(item)
+                            : setQuantity(item.productId, item.quantity - 1)
                         }
                         style={styles.stepBtn}>
                         <Ionicons name="remove" size={14} color={Colors.ink} />
@@ -187,14 +275,75 @@ export default function CartScreen() {
             </View>
 
             <View style={styles.card}>
-              <Text style={styles.sectionLabel}>Barista Notes (optional)</Text>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.sectionLabel}>Pickup Time</Text>
+                <View style={styles.prepBadge}>
+                  <Ionicons name="time-outline" size={13} color={Colors.sage} />
+                  <Text style={styles.prepBadgeText}>
+                    Est. {prepEstimate.label}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.chipWrap}>
+                {PICKUP_WINDOW_OPTIONS.map((option) => {
+                  const active = pickupWindow === option.key;
+                  return (
+                    <Pressable
+                      key={option.key}
+                      onPress={() => setPickupWindow(option.key)}
+                      style={[
+                        styles.optionChip,
+                        active && styles.optionChipActive,
+                      ]}>
+                      <Text
+                        style={[
+                          styles.optionChipText,
+                          active && styles.optionChipTextActive,
+                        ]}>
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={styles.card}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.sectionLabel}>Barista Notes (optional)</Text>
+                <Text style={styles.charCounter}>
+                  {notes.length}/{MAX_ORDER_NOTES_LENGTH}
+                </Text>
+              </View>
+              <View style={styles.chipWrap}>
+                {BARISTA_NOTE_PRESETS.map((preset) => {
+                  const active = hasNotePreset(notes, preset);
+                  return (
+                    <Pressable
+                      key={preset}
+                      onPress={() => setNotes(toggleNotePreset(notes, preset))}
+                      style={[
+                        styles.presetChip,
+                        active && styles.presetChipActive,
+                      ]}>
+                      <Text
+                        style={[
+                          styles.presetChipText,
+                          active && styles.presetChipTextActive,
+                        ]}>
+                        {active ? `✓ ${preset}` : `+ ${preset}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
               <TextInput
                 value={notes}
                 onChangeText={setNotes}
                 placeholder="Less ice, oat milk, extra hot..."
                 placeholderTextColor={Colors.inkSubtle}
                 multiline
-                maxLength={1000}
+                maxLength={MAX_ORDER_NOTES_LENGTH}
                 style={styles.notesInput}
               />
             </View>
@@ -207,6 +356,14 @@ export default function CartScreen() {
                 <Text style={styles.summaryVal}>
                   {formatCents(subtotalCents)}
                 </Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Pickup</Text>
+                <Text style={styles.summaryVal}>{selectedPickupLabel}</Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Est. Prep Time</Text>
+                <Text style={styles.summaryVal}>~{prepEstimate.label}</Text>
               </View>
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Pickup Fee</Text>
@@ -307,6 +464,50 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
   },
+  emptyUndoWrap: {
+    paddingHorizontal: Spacing.lg,
+    marginBottom: Spacing.md,
+  },
+  undoBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    backgroundColor: Colors.surfaceTint,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+  },
+  undoLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+  },
+  undoText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.ink,
+  },
+  undoActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  undoBtn: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: Radius.pill,
+  },
+  undoBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.white,
+  },
   scrollContent: {
     paddingHorizontal: Spacing.lg,
     paddingBottom: Spacing.xl,
@@ -374,6 +575,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.ink,
   },
+  itemUnitPrice: {
+    fontSize: 12,
+    color: Colors.inkSubtle,
+  },
   itemPrice: {
     fontSize: 13,
     fontWeight: '700',
@@ -411,6 +616,77 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: Colors.ink,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  prepBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.surfaceSage,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: Radius.pill,
+  },
+  prepBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.sage,
+  },
+  charCounter: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.inkSubtle,
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+  },
+  optionChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.bg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  optionChipActive: {
+    backgroundColor: Colors.primaryDark,
+    borderColor: Colors.primaryDark,
+  },
+  optionChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.inkMuted,
+  },
+  optionChipTextActive: {
+    color: Colors.white,
+  },
+  presetChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  presetChipActive: {
+    backgroundColor: Colors.surfaceTint,
+    borderColor: Colors.primary,
+  },
+  presetChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.inkMuted,
+  },
+  presetChipTextActive: {
+    color: Colors.primary,
+    fontWeight: '700',
   },
   notesInput: {
     backgroundColor: Colors.bg,
