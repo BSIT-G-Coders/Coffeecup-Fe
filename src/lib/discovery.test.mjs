@@ -5,6 +5,8 @@ import {
   buildContactUrl,
   filterAndSortProducts,
   getShopStartingPriceCents,
+  hasMorePages,
+  mergeUniqueShops,
   sortCoffeeShops,
 } from './discovery.ts';
 
@@ -176,4 +178,80 @@ test('buildContactUrl normalizes valid phone, email, and website links and rejec
   assert.equal(buildContactUrl('website', 'javascript:alert(1)'), null);
   assert.equal(buildContactUrl('website', 'data:text/html,hi'), null);
   assert.equal(buildContactUrl('website', '   '), null);
+});
+
+test('hasMorePages checks pagination bounds safely', () => {
+  assert.equal(hasMorePages(1, 3), true);
+  assert.equal(hasMorePages(3, 3), false);
+  assert.equal(hasMorePages(4, 3), false);
+  assert.equal(hasMorePages(0, 2), false);
+  assert.equal(hasMorePages(Number.NaN, 2), false);
+});
+
+test('mergeUniqueShops updates overlapping IDs and appends new shops without mutating inputs', () => {
+  const existing = [
+    {
+      id: 1,
+      user_id: 1,
+      name: 'Old Name',
+      description: 'First',
+      phone: null,
+      email: null,
+      website: null,
+      image_url: null,
+      city: 'Makati',
+      address: 'Legazpi',
+    },
+    {
+      id: 2,
+      user_id: 2,
+      name: 'Second Shop',
+      description: 'Second',
+      phone: null,
+      email: null,
+      website: null,
+      image_url: null,
+      city: 'Cebu',
+      address: 'IT Park',
+    },
+  ];
+  const incoming = [
+    {
+      id: 2,
+      user_id: 2,
+      name: 'Second Shop Updated',
+      description: 'Refreshed',
+      phone: null,
+      email: null,
+      website: null,
+      image_url: null,
+      city: 'Cebu',
+      address: 'IT Park',
+    },
+    {
+      id: 3,
+      user_id: 3,
+      name: 'Third Shop',
+      description: 'Third',
+      phone: null,
+      email: null,
+      website: null,
+      image_url: null,
+      city: 'Davao',
+      address: 'Obrero',
+    },
+  ];
+
+  const merged = mergeUniqueShops(existing, incoming);
+  assert.deepEqual(
+    merged.map((s) => ({ id: s.id, name: s.name })),
+    [
+      { id: 1, name: 'Old Name' },
+      { id: 2, name: 'Second Shop Updated' },
+      { id: 3, name: 'Third Shop' },
+    ]
+  );
+  assert.equal(existing[1].name, 'Second Shop');
+  assert.deepEqual(mergeUniqueShops([], incoming).map((s) => s.id), [2, 3]);
+  assert.deepEqual(mergeUniqueShops(existing, []).map((s) => s.id), [1, 2]);
 });

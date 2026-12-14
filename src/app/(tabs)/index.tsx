@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
@@ -22,6 +23,8 @@ import { ApiError, feedApi } from '@/lib/api';
 import { formatCents, formatPrice } from '@/lib/core';
 import {
   getShopStartingPriceCents,
+  hasMorePages,
+  mergeUniqueShops,
   sortCoffeeShops,
   type ShopSortOption,
 } from '@/lib/discovery';
@@ -43,9 +46,14 @@ export default function FeedScreen() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCity, setSelectedCity] = useState<string>('');
   const [sortBy, setSortBy] = useState<ShopSortOption>('featured');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [lastPage, setLastPage] = useState(1);
+  const [totalShops, setTotalShops] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -62,13 +70,18 @@ export default function FeedScreen() {
         setLoading(true);
       }
       setError(null);
+      setLoadMoreError(null);
 
       try {
         const res = await feedApi.listShops({
           search: debouncedSearch || undefined,
           city: selectedCity || undefined,
+          page: 1,
         });
         setShops(res.data);
+        setCurrentPage(res.current_page ?? 1);
+        setLastPage(res.last_page ?? 1);
+        setTotalShops(res.total ?? res.data.length);
 
         if (!debouncedSearch && !selectedCity) {
           const unique = Array.from(
@@ -89,6 +102,60 @@ export default function FeedScreen() {
     },
     [debouncedSearch, selectedCity]
   );
+
+  const handleLoadMore = useCallback(async () => {
+    if (
+      loading ||
+      refreshing ||
+      loadingMore ||
+      !hasMorePages(currentPage, lastPage)
+    ) {
+      return;
+    }
+
+    setLoadingMore(true);
+    setLoadMoreError(null);
+
+    try {
+      const res = await feedApi.listShops({
+        search: debouncedSearch || undefined,
+        city: selectedCity || undefined,
+        page: currentPage + 1,
+      });
+
+      setShops((prev) => mergeUniqueShops(prev, res.data));
+      setCurrentPage(res.current_page ?? currentPage + 1);
+      setLastPage(res.last_page ?? lastPage);
+      setTotalShops((prevTotal) => res.total ?? prevTotal);
+
+      if (!debouncedSearch && !selectedCity) {
+        const incomingCities = res.data
+          .map((s) => s.city.trim())
+          .filter(Boolean);
+        if (incomingCities.length > 0) {
+          setKnownCities((prev) =>
+            Array.from(new Set([...prev, ...incomingCities]))
+          );
+        }
+      }
+    } catch (err) {
+      setLoadMoreError(
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to load more coffee shops.'
+      );
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [
+    currentPage,
+    debouncedSearch,
+    lastPage,
+    loading,
+    loadingMore,
+    refreshing,
+    selectedCity,
+  ]);
 
   useFocusEffect(
     useCallback(() => {
@@ -229,7 +296,9 @@ export default function FeedScreen() {
           <Text style={styles.resultsCountText}>
             {loading || error
               ? 'Discover local roasters'
-              : `${displayedShops.length} ${displayedShops.length === 1 ? 'coffee shop' : 'coffee shops'}${selectedCity ? ` in ${selectedCity}` : ''}`}
+              : totalShops > displayedShops.length
+                ? `Showing ${displayedShops.length} of ${totalShops} coffee shops${selectedCity ? ` in ${selectedCity}` : ''}`
+                : `${displayedShops.length} ${displayedShops.length === 1 ? 'coffee shop' : 'coffee shops'}${selectedCity ? ` in ${selectedCity}` : ''}`}
           </Text>
           {hasAnyResettableFilter ? (
             <Pressable onPress={clearFilters} hitSlop={8}>
@@ -365,6 +434,72 @@ export default function FeedScreen() {
     );
   };
 
+  const renderFooter = () => {
+    if (loading || error || displayedShops.length === 0) {
+      return null;
+    }
+
+    if (loadMoreError) {
+      return (
+        <View style={styles.footerErrorCard}>
+          <Text style={styles.footerErrorText}>{loadMoreError}</Text>
+          <Pressable
+            onPress={handleLoadMore}
+            style={({ pressed }) => [
+              styles.footerRetryBtn,
+              pressed && styles.pressed,
+            ]}>
+            <Text style={styles.footerRetryText}>Retry</Text>
+          </Pressable>
+        </View>
+      );
+    }
+
+    if (hasMorePages(currentPage, lastPage)) {
+      const remaining = Math.max(0, totalShops - displayedShops.length);
+      return (
+        <View style={styles.footerWrap}>
+          <Pressable
+            onPress={handleLoadMore}
+            disabled={loadingMore}
+            style={({ pressed }) => [
+              styles.loadMoreBtn,
+              loadingMore && styles.loadMoreBtnDisabled,
+              pressed && !loadingMore && styles.pressed,
+            ]}>
+            {loadingMore ? (
+              <ActivityIndicator size="small" color={Colors.primary} />
+            ) : (
+              <Ionicons
+                name="chevron-down-circle-outline"
+                size={18}
+                color={Colors.primary}
+              />
+            )}
+            <Text style={styles.loadMoreText}>
+              {loadingMore ? 'Loading more shops...' : 'Load more shops'}
+            </Text>
+          </Pressable>
+          {remaining > 0 ? (
+            <Text style={styles.footerHintText}>
+              {remaining} more {remaining === 1 ? 'roaster' : 'roasters'} available
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
+
+    if (currentPage > 1) {
+      return (
+        <View style={styles.footerWrap}>
+          <Text style={styles.footerHintText}>All coffee shops loaded</Text>
+        </View>
+      );
+    }
+
+    return null;
+  };
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <FlatList
@@ -372,6 +507,7 @@ export default function FeedScreen() {
         keyExtractor={(item) => String(item.id)}
         renderItem={renderShopCard}
         ListHeaderComponent={renderHeader}
+        ListFooterComponent={renderFooter}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -738,6 +874,65 @@ const styles = StyleSheet.create({
   noProductsText: {
     fontSize: 12,
     color: Colors.inkSubtle,
+  },
+  footerWrap: {
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingTop: Spacing.xs,
+    paddingBottom: Spacing.sm,
+  },
+  loadMoreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: 11,
+  },
+  loadMoreBtnDisabled: {
+    opacity: 0.7,
+  },
+  loadMoreText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  footerHintText: {
+    fontSize: 12,
+    color: Colors.inkSubtle,
+  },
+  footerErrorCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+    backgroundColor: Colors.surfaceDanger,
+    borderWidth: 1,
+    borderColor: Colors.danger,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+  },
+  footerErrorText: {
+    flex: 1,
+    fontSize: 12,
+    color: Colors.danger,
+    fontWeight: '600',
+  },
+  footerRetryBtn: {
+    backgroundColor: Colors.danger,
+    borderRadius: Radius.pill,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  footerRetryText: {
+    color: Colors.white,
+    fontSize: 12,
+    fontWeight: '700',
   },
   pressed: {
     opacity: 0.85,

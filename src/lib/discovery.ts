@@ -148,3 +148,37 @@ export function buildContactUrl(
     }
   }
 }
+
+export function hasMorePages(currentPage: number, lastPage: number): boolean {
+  return (
+    Number.isFinite(currentPage) &&
+    Number.isFinite(lastPage) &&
+    currentPage >= 1 &&
+    currentPage < lastPage
+  );
+}
+
+export function mergeUniqueShops(
+  existing: readonly CoffeeShop[],
+  incoming: readonly CoffeeShop[]
+): CoffeeShop[] {
+  const incomingById = new Map<number, CoffeeShop>();
+  for (const shop of incoming) {
+    incomingById.set(shop.id, shop);
+  }
+
+  const seenIds = new Set<number>();
+  const merged = existing.map((shop) => {
+    seenIds.add(shop.id);
+    return incomingById.get(shop.id) ?? shop;
+  });
+
+  for (const shop of incoming) {
+    if (!seenIds.has(shop.id)) {
+      seenIds.add(shop.id);
+      merged.push(shop);
+    }
+  }
+
+  return merged;
+}
