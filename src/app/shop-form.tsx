@@ -20,6 +20,7 @@ import { StateView } from '@/components/StateView';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError, type PickedImageAsset, shopApi } from '@/lib/api';
+import { normalizeWebsiteInput, validateShopFormInput } from '@/lib/studio';
 
 export default function ShopFormScreen() {
   const { shopId } = useLocalSearchParams<{ shopId?: string }>();
@@ -113,19 +114,14 @@ export default function ShopFormScreen() {
       return;
     }
 
-    const clientErrors: Record<string, string> = {};
-    if (!name.trim()) {
-      clientErrors.name = 'Shop name is required.';
-    }
-    if (!description.trim()) {
-      clientErrors.description = 'Description is required.';
-    }
-    if (!city.trim()) {
-      clientErrors.city = 'City is required.';
-    }
-    if (!address.trim()) {
-      clientErrors.address = 'Address is required.';
-    }
+    const clientErrors = validateShopFormInput({
+      name,
+      description,
+      city,
+      address,
+      email,
+      website,
+    });
 
     if (Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors);
@@ -143,7 +139,7 @@ export default function ShopFormScreen() {
       address,
       phone,
       email,
-      website,
+      website: normalizeWebsiteInput(website),
       image: pickedImage,
     };
 

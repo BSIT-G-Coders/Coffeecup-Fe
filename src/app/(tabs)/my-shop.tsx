@@ -8,6 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,7 +25,8 @@ import {
   shopOrderApi,
 } from '@/lib/api';
 import { confirmAction } from '@/lib/confirm';
-import { formatPrice, getNextOwnerStatus } from '@/lib/core';
+import { formatCents, formatPrice, getNextOwnerStatus } from '@/lib/core';
+import { getShopStudioMetrics, getStorefrontChecklist } from '@/lib/studio';
 import type { CoffeeShop, Order, OrderStatus, Product } from '@/lib/types';
 
 type StudioTab = 'products' | 'orders';
@@ -49,6 +51,7 @@ export default function MyShopScreen() {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [menuSearch, setMenuSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -58,6 +61,31 @@ export default function MyShopScreen() {
     () => shops.find((s) => s.id === selectedShopId) ?? shops[0] ?? null,
     [shops, selectedShopId]
   );
+
+  const metrics = useMemo(
+    () => getShopStudioMetrics(products, orders),
+    [products, orders]
+  );
+
+  const checklist = useMemo(
+    () =>
+      selectedShop
+        ? getStorefrontChecklist(selectedShop, products.length)
+        : null,
+    [selectedShop, products.length]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const q = menuSearch.trim().toLowerCase();
+    if (!q) {
+      return products;
+    }
+    return products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        (p.description ?? '').toLowerCase().includes(q)
+    );
+  }, [menuSearch, products]);
 
   const loadShopDetails = useCallback(
     async (shopId: number, status?: OrderStatus) => {
@@ -126,6 +154,7 @@ export default function MyShopScreen() {
 
   const handleSelectShop = async (shop: CoffeeShop) => {
     setSelectedShopId(shop.id);
+    setMenuSearch('');
     setError(null);
     try {
       await loadShopDetails(shop.id, orderFilter);
@@ -393,6 +422,67 @@ export default function MyShopScreen() {
 
             {error ? <Text style={styles.inlineError}>{error}</Text> : null}
 
+            <View style={styles.kpiStrip}>
+              <View style={styles.kpiTile}>
+                <Text style={styles.kpiVal}>{metrics.activeOrderCount}</Text>
+                <Text style={styles.kpiLabel}>Active Queue</Text>
+              </View>
+              <View style={styles.kpiTile}>
+                <Text style={styles.kpiVal} numberOfLines={1}>
+                  {formatCents(metrics.revenueCents)}
+                </Text>
+                <Text style={styles.kpiLabel}>Sales</Text>
+              </View>
+              <View style={styles.kpiTile}>
+                <Text style={styles.kpiVal} numberOfLines={1}>
+                  {metrics.menuCount > 0
+                    ? formatCents(metrics.averagePriceCents)
+                    : '—'}
+                </Text>
+                <Text style={styles.kpiLabel}>Avg Price</Text>
+              </View>
+            </View>
+
+            {checklist && checklist.percent < 100 ? (
+              <Pressable
+                onPress={() => {
+                  const onlyMissingMenu =
+                    checklist.missingLabels.length === 1 &&
+                    checklist.missingLabels[0] === 'menu items';
+                  router.push(
+                    onlyMissingMenu
+                      ? `/product-form?shopId=${selectedShop.id}`
+                      : `/shop-form?shopId=${selectedShop.id}`
+                  );
+                }}
+                style={({ pressed }) => [
+                  styles.checklistCard,
+                  pressed && styles.pressed,
+                ]}>
+                <View style={styles.checklistHeader}>
+                  <Text style={styles.checklistTitle}>
+                    Storefront {checklist.percent}% complete
+                  </Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={16}
+                    color={Colors.primary}
+                  />
+                </View>
+                <View style={styles.checklistTrack}>
+                  <View
+                    style={[
+                      styles.checklistFill,
+                      { width: `${checklist.percent}%` },
+                    ]}
+                  />
+                </View>
+                <Text style={styles.checklistHint}>
+                  Add {checklist.missingLabels.join(', ')} to stand out
+                </Text>
+              </Pressable>
+            ) : null}
+
             <View style={styles.segmentWrap}>
               <Pressable
                 onPress={() => setActiveTab('products')}
@@ -442,6 +532,33 @@ export default function MyShopScreen() {
                   <Text style={styles.addProductText}>Add Product</Text>
                 </Pressable>
 
+                {products.length > 2 ? (
+                  <View style={styles.menuSearchBar}>
+                    <Ionicons
+                      name="search-outline"
+                      size={16}
+                      color={Colors.inkSubtle}
+                    />
+                    <TextInput
+                      value={menuSearch}
+                      onChangeText={setMenuSearch}
+                      placeholder="Search your menu..."
+                      placeholderTextColor={Colors.inkSubtle}
+                      style={styles.menuSearchInput}
+                      returnKeyType="search"
+                    />
+                    {menuSearch ? (
+                      <Pressable onPress={() => setMenuSearch('')} hitSlop={8}>
+                        <Ionicons
+                          name="close-circle"
+                          size={16}
+                          color={Colors.inkSubtle}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null}
+
                 {products.length === 0 ? (
                   <StateView
                     icon="cafe-outline"
@@ -452,8 +569,16 @@ export default function MyShopScreen() {
                       router.push(`/product-form?shopId=${selectedShop.id}`)
                     }
                   />
+                ) : filteredProducts.length === 0 ? (
+                  <StateView
+                    icon="search-outline"
+                    title="No matching menu items"
+                    message="Try a different drink or pastry name."
+                    actionLabel="Clear search"
+                    onAction={() => setMenuSearch('')}
+                  />
                 ) : (
-                  products.map((product) => (
+                  filteredProducts.map((product) => (
                     <View key={product.id} style={styles.productRow}>
                       <CoffeeImage
                         uri={product.image_url}
@@ -743,6 +868,81 @@ const styles = StyleSheet.create({
   inlineError: {
     fontSize: 13,
     color: Colors.danger,
+  },
+  kpiStrip: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  kpiTile: {
+    flex: 1,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.sm,
+    alignItems: 'center',
+    gap: 2,
+  },
+  kpiVal: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.ink,
+  },
+  kpiLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.inkSubtle,
+  },
+  checklistCard: {
+    backgroundColor: Colors.surfaceTint,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    padding: Spacing.md,
+    gap: Spacing.xs,
+  },
+  checklistHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  checklistTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: Colors.ink,
+  },
+  checklistTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: Colors.surface,
+    overflow: 'hidden',
+  },
+  checklistFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: Colors.primary,
+  },
+  checklistHint: {
+    fontSize: 12,
+    color: Colors.inkMuted,
+  },
+  menuSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 8,
+  },
+  menuSearchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: Colors.ink,
+    paddingVertical: 0,
   },
   segmentWrap: {
     flexDirection: 'row',

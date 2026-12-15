@@ -8,13 +8,26 @@ import { StateView } from '@/components/StateView';
 import { Colors, Radius, Shadow, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
+import { confirmAction } from '@/lib/confirm';
 import { getShopInitials } from '@/lib/core';
 
 export default function ProfileScreen() {
   const { user, isLoading, signOut } = useAuth();
-  const { clearCart } = useCart();
+  const { itemCount, clearCart } = useCart();
 
   const handleSignOut = async () => {
+    const confirmed = await confirmAction(
+      'Sign out?',
+      itemCount > 0
+        ? `Signing out will also clear ${itemCount} ${itemCount === 1 ? 'item' : 'items'} in your cart.`
+        : 'Are you sure you want to sign out of Cofecup?',
+      'Sign Out',
+      true
+    );
+    if (!confirmed) {
+      return;
+    }
+
     clearCart();
     await signOut();
   };
@@ -48,6 +61,9 @@ export default function ProfileScreen() {
             <View style={styles.userInfo}>
               <Text style={styles.name}>{user.name}</Text>
               <Text style={styles.email}>{user.email}</Text>
+              <View style={styles.memberBadge}>
+                <Text style={styles.memberBadgeText}>Cofecup Member</Text>
+              </View>
             </View>
           </View>
 
@@ -103,11 +119,20 @@ export default function ProfileScreen() {
                 />
                 <Text style={styles.menuLabel}>Current Cart</Text>
               </View>
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color={Colors.inkSubtle}
-              />
+              <View style={styles.menuRight}>
+                {itemCount > 0 ? (
+                  <View style={styles.cartCountPill}>
+                    <Text style={styles.cartCountText}>
+                      {itemCount} {itemCount === 1 ? 'item' : 'items'}
+                    </Text>
+                  </View>
+                ) : null}
+                <Ionicons
+                  name="chevron-forward"
+                  size={18}
+                  color={Colors.inkSubtle}
+                />
+              </View>
             </Pressable>
           </View>
 
@@ -188,6 +213,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: Colors.inkMuted,
   },
+  memberBadge: {
+    alignSelf: 'flex-start',
+    marginTop: 4,
+    backgroundColor: Colors.surfaceTint,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: Radius.pill,
+  },
+  memberBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
   menuCard: {
     backgroundColor: Colors.surface,
     borderRadius: Radius.md,
@@ -211,6 +249,22 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: Colors.ink,
+  },
+  menuRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+  },
+  cartCountPill: {
+    backgroundColor: Colors.surfaceTint,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: Radius.pill,
+  },
+  cartCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.primary,
   },
   divider: {
     height: 1,

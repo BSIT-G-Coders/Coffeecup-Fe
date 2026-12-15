@@ -20,6 +20,10 @@ import { StateView } from '@/components/StateView';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError, type PickedImageAsset, productApi } from '@/lib/api';
+import {
+  PRODUCT_PRICE_PRESETS,
+  validateProductFormInput,
+} from '@/lib/studio';
 
 export default function ProductFormScreen() {
   const { shopId, productId } = useLocalSearchParams<{
@@ -109,14 +113,10 @@ export default function ProductFormScreen() {
       return;
     }
 
-    const clientErrors: Record<string, string> = {};
-    if (!name.trim()) {
-      clientErrors.name = 'Product name is required.';
-    }
-    const numericPrice = Number.parseFloat(price);
-    if (!price.trim() || !Number.isFinite(numericPrice) || numericPrice < 0) {
-      clientErrors.price = 'Enter a valid price (e.g. 150.00).';
-    }
+    const { errors: clientErrors, normalizedPrice } = validateProductFormInput({
+      name,
+      price,
+    });
 
     if (Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors);
@@ -130,7 +130,7 @@ export default function ProductFormScreen() {
     const payload = {
       coffee_shop_id: targetShopId,
       name,
-      price,
+      price: normalizedPrice ?? price,
       description,
       image: pickedImage,
     };
@@ -232,6 +232,29 @@ export default function ProductFormScreen() {
               placeholder="e.g. 165.00"
               error={fieldErrors.price}
             />
+
+            <View style={styles.presetsRow}>
+              {PRODUCT_PRICE_PRESETS.map((preset) => {
+                const active = price.trim() === preset;
+                return (
+                  <Pressable
+                    key={preset}
+                    onPress={() => setPrice(preset)}
+                    style={[
+                      styles.presetChip,
+                      active && styles.presetChipActive,
+                    ]}>
+                    <Text
+                      style={[
+                        styles.presetChipText,
+                        active && styles.presetChipTextActive,
+                      ]}>
+                      ₱{Number.parseInt(preset, 10)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
             <FormField
               label="Description (optional)"
@@ -355,6 +378,32 @@ const styles = StyleSheet.create({
   fieldError: {
     fontSize: 12,
     color: Colors.danger,
+  },
+  presetsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+    marginTop: -Spacing.xs,
+  },
+  presetChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  presetChipActive: {
+    backgroundColor: Colors.primaryDark,
+    borderColor: Colors.primaryDark,
+  },
+  presetChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.inkMuted,
+  },
+  presetChipTextActive: {
+    color: Colors.white,
   },
   errorBanner: {
     flexDirection: 'row',
