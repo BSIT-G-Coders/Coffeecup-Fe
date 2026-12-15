@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -12,14 +13,45 @@ const TONE_COLORS = {
   danger: { bg: Colors.surfaceDanger, text: Colors.danger },
 } as const;
 
-export function StatusBadge({ status }: { status: OrderStatus }) {
+const STATUS_ICONS: Record<OrderStatus, keyof typeof Ionicons.glyphMap> = {
+  pending: 'time-outline',
+  preparing: 'flame-outline',
+  ready: 'checkmark-circle-outline',
+  completed: 'bag-check-outline',
+  cancelled: 'close-circle-outline',
+};
+
+export function StatusBadge({
+  status,
+  compact = false,
+}: {
+  status: OrderStatus;
+  compact?: boolean;
+}) {
   const meta = ORDER_STATUS_META[status];
   const palette = TONE_COLORS[meta.tone];
+  const icon = STATUS_ICONS[status];
 
   return (
-    <View style={[styles.badge, { backgroundColor: palette.bg }]}>
-      <View style={[styles.dot, { backgroundColor: palette.text }]} />
-      <Text style={[styles.label, { color: palette.text }]}>{meta.label}</Text>
+    <View
+      style={[
+        styles.badge,
+        compact && styles.badgeCompact,
+        { backgroundColor: palette.bg },
+      ]}>
+      <Ionicons
+        name={icon}
+        size={compact ? 11 : 13}
+        color={palette.text}
+      />
+      <Text
+        style={[
+          styles.label,
+          compact && styles.labelCompact,
+          { color: palette.text },
+        ]}>
+        {meta.label}
+      </Text>
     </View>
   );
 }
@@ -28,19 +60,22 @@ const styles = StyleSheet.create({
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: Radius.pill,
     alignSelf: 'flex-start',
   },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+  badgeCompact: {
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   label: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  labelCompact: {
+    fontSize: 11,
   },
 });

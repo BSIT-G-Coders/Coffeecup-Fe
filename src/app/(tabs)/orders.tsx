@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -8,6 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,7 +18,17 @@ import { StatusBadge } from '@/components/StatusBadge';
 import { Colors, Radius, Shadow, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError, orderApi } from '@/lib/api';
-import { formatPrice, ORDER_STATUS_META, ORDER_STEPS } from '@/lib/core';
+import {
+  formatCents,
+  formatPrice,
+  ORDER_STATUS_META,
+  ORDER_STEPS,
+} from '@/lib/core';
+import {
+  filterOrdersByQuery,
+  formatOrderRelativeTime,
+  getOrderStats,
+} from '@/lib/orders';
 import type { Order, OrderStatus } from '@/lib/types';
 
 const FILTER_OPTIONS: { label: string; value: OrderStatus | undefined }[] = [
@@ -36,6 +47,7 @@ export default function OrdersScreen() {
   const [statusFilter, setStatusFilter] = useState<OrderStatus | undefined>(
     undefined
   );
+  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +89,12 @@ export default function OrdersScreen() {
     }, [fetchOrders])
   );
 
+  const stats = useMemo(() => getOrderStats(orders), [orders]);
+  const visibleOrders = useMemo(
+    () => filterOrdersByQuery(orders, searchQuery),
+    [orders, searchQuery]
+  );
+
   if (!authLoading && !user) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -98,12 +116,14 @@ export default function OrdersScreen() {
 
   const renderOrder = ({ item }: { item: Order }) => {
     const items = item.items ?? [];
+    const itemCount = items.reduce((sum, i) => sum + i.quantity, 0);
     const preview = items
       .slice(0, 2)
       .map((i) => `${i.quantity}× ${i.product_name}`)
       .join(', ');
     const extraCount = items.length > 2 ? ` +${items.length - 2} more` : '';
     const stepIndex = ORDER_STATUS_META[item.status].stepIndex;
+    const placedAgo = formatOrderRelativeTime(item.created_at);
 
     return (
       <Pressable
@@ -119,7 +139,10 @@ export default function OrdersScreen() {
             <Text style={styles.shopName} numberOfLines={1}>
               {item.coffee_shop?.name ?? 'Coffee Shop'}
             </Text>
-            <Text style={styles.orderNum}>{item.order_number}</Text>
+            <Text style={styles.orderNum}>
+              {item.order_number}
+              {placedAgo ? ` · ${placedAgo}` : ''}
+            </Text>
           </View>
           <StatusBadge status={item.status} />
         </View>
@@ -144,7 +167,14 @@ export default function OrdersScreen() {
         ) : null}
 
         <View style={styles.cardFooter}>
-          <Text style={styles.total}>{formatPrice(item.total_amount)}</Text>
+          <View style={styles.footerLeft}>
+            <Text style={styles.total}>{formatPrice(item.total_amount)}</Text>
+            {itemCount > 0 ? (
+              <Text style={styles.cupCount}>
+                · {itemCount} {itemCount === 1 ? 'cup' : 'cups'}
+              </Text>
+            ) : null}
+          </View>
           <View style={styles.trackLink}>
             <Text style={styles.trackText}>Track Order</Text>
             <Ionicons name="chevron-forward" size={14} color={Colors.primary} />
@@ -180,8 +210,50 @@ export default function OrdersScreen() {
         })}
       </ScrollView>
 
+      <View style={styles.searchWrap}>
+        <View style={styles.searchBar}>
+          <Ionicons name="search-outline" size={17} color={Colors.inkSubtle} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search by order #, shop, or drink..."
+            placeholderTextColor={Colors.inkSubtle}
+            style={styles.searchInput}
+            returnKeyType="search"
+          />
+          {searchQuery ? (
+            <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+              <Ionicons
+                name="close-circle"
+                size={17}
+                color={Colors.inkSubtle}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
+      {!loading && !error && orders.length > 0 ? (
+        <View style={styles.statsStrip}>
+          <View style={styles.statTile}>
+            <Text style={styles.statVal}>{stats.activeCount}</Text>
+            <Text style={styles.statLabel}>Active</Text>
+          </View>
+          <View style={styles.statTile}>
+            <Text style={styles.statVal}>{stats.completedCount}</Text>
+            <Text style={styles.statLabel}>Completed</Text>
+          </View>
+          <View style={styles.statTile}>
+            <Text style={styles.statVal} numberOfLines={1}>
+              {formatCents(stats.totalSpentCents)}
+            </Text>
+            <Text style={styles.statLabel}>Spent</Text>
+          </View>
+        </View>
+      ) : null}
+
       <FlatList
-        data={loading || error ? [] : orders}
+        data={loading || error ? [] : visibleOrders}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderOrder}
         contentContainerStyle={styles.listContent}
@@ -202,6 +274,14 @@ export default function OrdersScreen() {
               message={error}
               actionLabel="Try again"
               onAction={() => fetchOrders()}
+            />
+          ) : searchQuery.trim() ? (
+            <StateView
+              icon="search-outline"
+              title="No matching orders"
+              message="Try a different order number, coffee shop, or drink."
+              actionLabel="Clear search"
+              onAction={() => setSearchQuery('')}
             />
           ) : (
             <StateView
@@ -274,6 +354,54 @@ const styles = StyleSheet.create({
   chipTextActive: {
     color: Colors.white,
   },
+  searchWrap: {
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: Spacing.sm,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 9,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: Colors.ink,
+    paddingVertical: 0,
+  },
+  statsStrip: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: Spacing.sm,
+  },
+  statTile: {
+    flex: 1,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.md,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.sm,
+    alignItems: 'center',
+    gap: 2,
+  },
+  statVal: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.ink,
+  },
+  statLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.inkSubtle,
+  },
   listContent: {
     paddingHorizontal: Spacing.lg,
     paddingTop: Spacing.sm,
@@ -334,10 +462,20 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.border,
     paddingTop: Spacing.sm,
   },
+  footerLeft: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+  },
   total: {
     fontSize: 15,
     fontWeight: '800',
     color: Colors.ink,
+  },
+  cupCount: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.inkSubtle,
   },
   trackLink: {
     flexDirection: 'row',

@@ -16,17 +16,32 @@ import { StateView } from '@/components/StateView';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Colors, Radius, Shadow, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
+import { useCart } from '@/context/CartContext';
 import { ApiError, orderApi } from '@/lib/api';
 import { confirmAction } from '@/lib/confirm';
 import { formatPrice, ORDER_STATUS_META, ORDER_STEPS } from '@/lib/core';
+import {
+  formatOrderRelativeTime,
+  getReorderableItems,
+  isActiveOrderStatus,
+  parseOrderNotes,
+} from '@/lib/orders';
 import type { Order } from '@/lib/types';
+
+function formatSyncTime(date: Date): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(
+    date.getMinutes()
+  ).padStart(2, '0')}`;
+}
 
 export default function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const orderId = Number(id);
   const { token, user } = useAuth();
+  const { cart, addItem, replaceCartWithItem, setQuantity } = useCart();
 
   const [order, setOrder] = useState<Order | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -49,6 +64,7 @@ export default function OrderDetailScreen() {
       try {
         const data = await orderApi.getOne(token, orderId);
         setOrder(data);
+        setLastSyncedAt(new Date());
       } catch (err) {
         setError(
           err instanceof ApiError
@@ -112,6 +128,56 @@ export default function OrderDetailScreen() {
     }
   };
 
+  const reorderableItems = order ? getReorderableItems(order) : [];
+  const parsedNotes = parseOrderNotes(order?.notes);
+  const placedAgo = formatOrderRelativeTime(order?.created_at);
+
+  const handleReorder = async () => {
+    if (!order?.coffee_shop || reorderableItems.length === 0) {
+      return;
+    }
+
+    if (cart.items.length > 0) {
+      const existingCount = cart.items.reduce((sum, i) => sum + i.quantity, 0);
+      const ok = await confirmAction(
+        'Replace current cart?',
+        `Your cart has ${existingCount} item(s). Replace it with ${order.order_number}?`,
+        'Order Again'
+      );
+      if (!ok) {
+        return;
+      }
+    }
+
+    const shopId = order.coffee_shop.id;
+    const shopName = order.coffee_shop.name;
+    const [first, ...rest] = reorderableItems;
+
+    replaceCartWithItem(shopId, shopName, {
+      id: first.productId,
+      name: first.name,
+      price: first.unitPrice,
+      image_url: first.imageUrl,
+    });
+    if (first.quantity > 1) {
+      setQuantity(first.productId, first.quantity);
+    }
+
+    for (const item of rest) {
+      addItem(shopId, shopName, {
+        id: item.productId,
+        name: item.name,
+        price: item.unitPrice,
+        image_url: item.imageUrl,
+      });
+      if (item.quantity > 1) {
+        setQuantity(item.productId, item.quantity);
+      }
+    }
+
+    router.push('/cart');
+  };
+
   if (!token) {
     return (
       <SafeAreaView style={styles.safeArea}>
@@ -168,6 +234,25 @@ export default function OrderDetailScreen() {
               </View>
               <StatusBadge status={order.status} />
             </View>
+
+            {placedAgo || isActiveOrderStatus(order.status) ? (
+              <View style={styles.statusMetaRow}>
+                {placedAgo ? (
+                  <Text style={styles.placedText}>Placed {placedAgo}</Text>
+                ) : (
+                  <View />
+                )}
+                {isActiveOrderStatus(order.status) ? (
+                  <View style={styles.liveSyncPill}>
+                    <View style={styles.liveDot} />
+                    <Text style={styles.liveSyncText}>
+                      Auto-updates every 15s
+                      {lastSyncedAt ? ` · ${formatSyncTime(lastSyncedAt)}` : ''}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
 
             {order.status === 'cancelled' ? (
               <View style={styles.cancelledBanner}>
@@ -264,10 +349,19 @@ export default function OrderDetailScreen() {
               </View>
             ))}
 
-            {order.notes ? (
+            {parsedNotes.pickupTag ? (
+              <View style={styles.pickupPillRow}>
+                <Ionicons name="time-outline" size={14} color={Colors.sage} />
+                <Text style={styles.pickupPillText}>
+                  {parsedNotes.pickupTag}
+                </Text>
+              </View>
+            ) : null}
+
+            {parsedNotes.baristaNotes ? (
               <View style={styles.notesBox}>
                 <Text style={styles.notesLabel}>Notes:</Text>
-                <Text style={styles.notesVal}>{order.notes}</Text>
+                <Text style={styles.notesVal}>{parsedNotes.baristaNotes}</Text>
               </View>
             ) : null}
 
@@ -281,6 +375,22 @@ export default function OrderDetailScreen() {
 
           {error ? (
             <Text style={styles.inlineError}>{error}</Text>
+          ) : null}
+
+          {order.coffee_shop && reorderableItems.length > 0 ? (
+            <Pressable
+              onPress={handleReorder}
+              style={({ pressed }) => [
+                styles.reorderBtn,
+                pressed && styles.pressed,
+              ]}>
+              <Ionicons
+                name="refresh-outline"
+                size={17}
+                color={Colors.white}
+              />
+              <Text style={styles.reorderBtnText}>Order Again</Text>
+            </Pressable>
           ) : null}
 
           {order.status === 'pending' && user?.id === order.user_id ? (
@@ -361,6 +471,38 @@ const styles = StyleSheet.create({
     color: Colors.inkMuted,
     marginTop: 4,
     maxWidth: 220,
+  },
+  statusMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+  },
+  placedText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.inkSubtle,
+  },
+  liveSyncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: Colors.surfaceSage,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: Radius.pill,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: Colors.sage,
+  },
+  liveSyncText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.sage,
   },
   cancelledBanner: {
     flexDirection: 'row',
@@ -477,6 +619,21 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.ink,
   },
+  pickupPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    backgroundColor: Colors.surfaceSage,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.pill,
+  },
+  pickupPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.sage,
+  },
   notesBox: {
     backgroundColor: Colors.bg,
     borderRadius: Radius.sm,
@@ -514,6 +671,20 @@ const styles = StyleSheet.create({
     color: Colors.danger,
     fontSize: 13,
     textAlign: 'center',
+  },
+  reorderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.primary,
+    borderRadius: Radius.pill,
+    paddingVertical: 14,
+  },
+  reorderBtnText: {
+    color: Colors.white,
+    fontSize: 15,
+    fontWeight: '800',
   },
   cancelBtn: {
     borderWidth: 1.5,
